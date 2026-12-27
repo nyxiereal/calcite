@@ -195,6 +195,7 @@ fn configs() {
         ("rig-gate", "{d.rig_gate}", "false"),
         ("rig-unpaced", "{d.rig_unpaced}", "false"),
         ("rescue-journal", "{d.rescue_journal}", "true"),
+        ("autosave-interval-seconds", "{d.autosave_interval_seconds}", "300"),
         ("rescue-interval-ticks", "{d.rescue_interval_ticks}", "5"),
         ("rescue-journal-max-mb", "{d.rescue_journal_max_mb}", "256"),
         ("world-storage", "{d.world_storage}", "anvil"),
@@ -274,6 +275,9 @@ fn configs() {
     check("{d.rescue_journal} {d.rescue_interval_ticks} {d.rescue_journal_max_mb}", "true 5 256")
     let r = CalciteConfig.from(Properties.parse("rescue-journal=false\nrescue-interval-ticks=0\nrescue-journal-max-mb=1")!)
     check("{r.rescue_journal} {r.rescue_interval_ticks} {r.rescue_journal_max_mb}", "false 1 16")
+    // Autosaves: vanilla's 5 minutes unless it's set, kept in its range.
+    let often = CalciteConfig.from(Properties.parse("autosave-interval-seconds=0")!)
+    check("{d.autosave_interval_seconds} {often.autosave_interval_seconds}", "300 5")
     check("{CalciteConfig.from(Properties.parse("rig-gate=true")!).rig_gate}", "true")
     check("{CalciteConfig.from(Properties.parse("rig-unpaced=true")!).rig_unpaced}", "true")
     // A hot restart's, and its timeout from 1 to 25 seconds (CAL-909).

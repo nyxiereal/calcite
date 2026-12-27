@@ -14049,6 +14049,8 @@ pub struct Network {
     stores_taken: Set<String> = Set<String>()
     saving: Saving? = none
     autosave_in: i32 = AUTOSAVE_TICKS
+    // The seconds between autosaves, `autosave-interval-seconds`.
+    autosave_seconds: i32 = 300
     // The rescue journal's batches (CAL-1039): the ticks between them, 0 where it's off, the
     // ticks to the next, how many there have been, and elapsed-tick progress tracking (CAL-1761).
     journal_every: i32 = 0
@@ -26600,11 +26602,17 @@ impl Network {
         return self.tick_sum / u64.wrap(n)
     }
 
+    /// Autosaves every `seconds` from now on, `autosave-interval-seconds`.
+    pub fn set_autosave_seconds(mut self, seconds: i32) {
+        self.autosave_seconds = seconds
+        self.autosave_in = self.autosave_interval()
+    }
+
     // `computeNextAutosaveInterval` (CAL-360): 300 seconds of ticks, at least 100, at the ticks a
     // second a sprint runs, from the average tick's time and a nanosecond, or else the tick rate.
     fn autosave_interval(self) -> i32 {
         let per_second = if self.tick_rate.sprinting() { 1000000000.0f32 / f32.nearest(self.average_tick_nanos() + 1) } else { self.tick_rate.rate }
-        let n = i32.saturate(f64(per_second * 300.0f32))
+        let n = i32.saturate(f64(per_second * f32.nearest(self.autosave_seconds)))
         return if n > 100 { n } else { 100 }
     }
 
@@ -191749,6 +191757,10 @@ impl Network {
     }
 
     /// Sets the autosave countdown in ticks for tests that trigger `autosave()` inside `tick()`.
+    pub fn autosave_due(self) -> i32 {
+        return self.autosave_in
+    }
+
     pub fn set_autosave_in(mut self, ticks: i32) {
         self.autosave_in = ticks
     }

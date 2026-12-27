@@ -243,6 +243,9 @@ pub struct CalciteConfig {
     pub world_storage: String
     /// `world-templates`: directory of offline Anvil templates, if configured.
     pub world_templates: String
+    /// `autosave-interval-seconds`, default 300 as vanilla's: the seconds from one autosave to the
+    /// next, from 5 to 86,400.
+    pub autosave_interval_seconds: i32
     /// `rescue-interval-ticks`, default 5: the ticks between the journal's batches, from 1 to
     /// 1,200.
     pub rescue_interval_ticks: i32
@@ -672,6 +675,7 @@ impl CalciteConfig {
             rescue_journal: boolean(p, "rescue-journal", true),
             world_storage: world_storage_of(p),
             world_templates: string(p, "world-templates", ""),
+            autosave_interval_seconds: within(int(p, "autosave-interval-seconds", 300), 5, 86400),
             rescue_interval_ticks: within(int(p, "rescue-interval-ticks", 5), 1, 1200),
             rescue_journal_max_mb: within(int(p, "rescue-journal-max-mb", 256), 16, 65536),
             anti_seed_cracker: boolean(p, KEY_SEED_CRACKER, false),
@@ -961,6 +965,8 @@ pub fn default_text() -> String {
     out.push_str("# loses a fraction of a second of play, not everything since the last autosave. The next\n")
     out.push_str("# start puts them back. See docs/hosting.md.\n")
     out.push_str("rescue-journal=true\n")
+    out.push_str("# autosave-interval-seconds: the seconds between autosaves, from 5 to 86400. 300 is vanilla's.\n")
+    out.push_str("autosave-interval-seconds=300\n")
     out.push_str("# rescue-interval-ticks: the ticks between the journal's writes, from 1 to 1200. 5 is a quarter second.\n")
     out.push_str("rescue-interval-ticks=5\n")
     out.push_str("# rescue-journal-max-mb: the MiB past which the journal is compacted, from 16 to 65536. Until\n")

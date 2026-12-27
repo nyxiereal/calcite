@@ -2348,6 +2348,9 @@ fn replay_autosave(dir: String, replaying: bool) {
     let link = if replaying { Link.replay(read(tape.copy())!)! } else { Link.record(net) }
     var server = open_server_on(load_vanilla_data(), link, join(folder.copy(), "world"), true, not replaying)
     server.install_plugins(host)
+    // 20 minutes at 20 ticks a second, then one tick for what's tested here.
+    server.set_autosave_seconds(1200)
+    assert(server.autosave_due() == 24000, "autosave: {server.autosave_due()} ticks")
     server.set_autosave_in(1)
     if replaying {
         set_workers(case_workers())

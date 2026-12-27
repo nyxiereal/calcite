@@ -131,6 +131,7 @@ pub fn start_settings(p: ServerProperties, c: CalciteConfig) -> List<Fact> {
         Fact { name: "falling-block-limit", value: FactValue.Whole(i64(c.falling_block_limit)) },
         Fact { name: "player-chunk-loads", value: FactValue.Whole(i64(c.player_chunk_loads)) },
         Fact { name: "rescue-journal", value: FactValue.Flag(c.rescue_journal) },
+        Fact { name: "autosave-interval-seconds", value: FactValue.Whole(i64(c.autosave_interval_seconds)) },
         Fact { name: "rescue-interval-ticks", value: FactValue.Whole(i64(c.rescue_interval_ticks)) },
         Fact { name: "rescue-journal-max-mb", value: FactValue.Whole(i64(c.rescue_journal_max_mb)) },
         Fact { name: "record-inputs", value: FactValue.Flag(c.record_inputs) },

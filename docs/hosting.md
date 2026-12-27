@@ -373,6 +373,7 @@ If the original storage is gone for good, restore a matching backup if you have 
 | Setting (calcite.properties) | Default | What it does |
 | --- | --- | --- |
 | `rescue-journal` | `true` | `false` turns the journal off, and a crash loses what vanilla's does |
+| `autosave-interval-seconds` | 300 | Seconds between autosaves, from 5 to 86400. 300 is vanilla's 5 minutes |
 | `rescue-interval-ticks` | 5 | Ticks between the journal's writes, from 1 to 1200. 5 is a quarter second |
 | `rescue-journal-max-mb` | 256 | Size in MiB past which the journal is compacted to each file's and chunk's last copy, from 16 to 65536. Until that's done it can take about twice as much on the disk, and more if it fails |
 

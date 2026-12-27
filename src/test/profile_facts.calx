@@ -110,7 +110,7 @@ fn check_lists() {
         ("parallel-regions", "true"), ("vehicle-crowd-limit", "43"), ("falling-block-limit", "47"),
         ("force-view-distance", "40"), ("chunk-send-cap", "11"), ("chunk-send-multiplier", "1.1"),
         ("chunk-send-boost", "2.5"), ("chunk-send-batches", "2"), ("player-chunk-loads", "13"),
-        ("rescue-journal", "false"), ("rescue-interval-ticks", "17"), ("rescue-journal-max-mb", "19"),
+        ("rescue-journal", "false"), ("rescue-interval-ticks", "17"), ("autosave-interval-seconds", "1201"), ("rescue-journal-max-mb", "19"),
         ("record-inputs", "true"), ("rig-gate", "true"), ("hide-ores", "true"),
         ("hide-ores-raycast", "true"), ("hide-ores-decoys", "veins"), ("plugin-tick-budget-ms", "23"),
         ("plugin-call-wait-ms", "250"), ("plugin-worldgen-budget-ms", "29"), ("plugin-heap-mb", "31"), ("plugin-terrain-tickets", "37"),

@@ -3950,6 +3950,7 @@ fn serve(arguments: List<String>, given: List<String>, replaying: String?, packe
             network.set_world_templates(if is_absolute(path.copy()) { path.copy() } else { join(universe.copy(), path.copy()) })
         }
     }
+    network.set_autosave_seconds(config.autosave_interval_seconds)
     network.use_stores(stores)
     network.defer_worlds(deferred_worlds)
     network.open_world(regions, arguments.contains("--deterministic-saves"))
