@@ -163535,7 +163535,7 @@ impl Network {
         // A riptide's spin, `isAutoSpinAttack`, as gliding: not floating, and the impulse let go
         // (CAL-1122).
         let spins = (i32(con.player.entity_data.byte(LIVING_FLAGS)) & 4) != 0
-        con.player.floating = dy >= -0.03125 and not stands and not spectator and not self.world.allow_flight and not con.player.abilities.may_fly and not con.player.effects.has(LEVITATION) and not glides and not spins and self.no_blocks_around(con)
+        con.player.floating = dy >= -0.03125 and not stands and not spectator and not self.skip_floating(con) and not con.player.abilities.may_fly and not con.player.effects.has(LEVITATION) and not glides and not spins and self.no_blocks_around(con)
         con.player.on_ground = ground
         con.player.horizontal_collision = horizontal
         self.player_moved(mut con, sx, sy, sz, ground, true, dy > 0.0)
@@ -163685,6 +163685,15 @@ impl Network {
 
     fn landing_queued(self, id: u32) -> bool {
         return self.menu_wait.contains(id) and self.menu_wait[id].ticks <= LANDING_WAIT_TICKS
+    }
+
+    // A Bedrock client can stay at its saved midair position through the floating timeout.
+    // Skip only the floating checks. This grants no flight ability.
+    fn skip_floating(self, con: Connection) -> bool {
+        if self.world.allow_flight { return true }
+        if self.settings.velocity_secret == none { return false }
+        let profile = con.profile else { return false }
+        return profile.id.most == 0 and profile.id.least != 0
     }
 
     // `tickPlayer`'s kick for floating (D420): a player whose client has them floating, not
@@ -164000,7 +164009,7 @@ impl Network {
             return Steered.Nothing
         }
         let fast = self.levels[d].fast_lava
-        let flight = self.world.allow_flight
+        let flight = self.skip_floating(con)
         var es = self.take_entities(d)
         var sounds = List<EntitySound>()
         es.list.level_random = some(self.levels[d].lend_random())
@@ -164073,7 +164082,7 @@ impl Network {
             return (false, con.player.vehicle_last_good)
         }
         let fast = self.levels[d].fast_lava
-        let flight = self.world.allow_flight
+        let flight = self.skip_floating(con)
         var es = self.take_entities(d)
         es.list.mob_griefing = self.world.mob_griefing
         es.list.game_time = self.world.game_time
@@ -194052,6 +194061,37 @@ fn a_blast_too_big_to_ask_about_is_cancelled() {
         let outcome = server.located_region_event(0, event, fields, 0, 0, none, 0)
         assert(outcome.cancelled == stopped and outcome.skipped == stopped)
     }
+}
+
+@test
+fn floating_exempts_only_forwarded_floodgate_profiles() {
+    let net = Net.new()!
+    let (network, slot) = ticking_server(net)
+    var server = network
+    var con = server.take_conn(slot)!
+    con.player.section_y = section(con.player.y)
+    server.world.allow_flight = false
+    con.profile = some(GameProfile { id: Uuid.new(0, 81), name: ".Alex", properties: [] })
+    assert(not server.skip_floating(con))
+    server.settings.velocity_secret = some(String("test"))
+    for _ in 0..120 {
+        assert(server.position_change(mut con, 8.0, 64.0, 8.0, 0.0, 0.0, false, false, true, true))
+        assert(not server.kick_floating(mut con))
+    }
+    assert(con.player.floating_ticks == 0)
+    assert(not con.player.abilities.may_fly)
+    con.profile = some(GameProfile { id: Uuid.new(1, 81), name: ".Alex", properties: [] })
+    assert(server.position_change(mut con, 8.0, 64.0, 8.0, 0.0, 0.0, false, false, true, true))
+    assert(con.player.floating)
+    con.profile = some(GameProfile { id: Uuid.new(0, 0), name: "Alex", properties: [] })
+    assert(not server.skip_floating(con))
+    con.profile = none
+    assert(not server.skip_floating(con))
+    server.world.allow_flight = true
+    assert(server.skip_floating(con))
+    server.put_conn(slot, con)
+    end_server(server)
+    net.free()
 }
 
 fn ticking_server(net: Net) -> (Network, usize) {
