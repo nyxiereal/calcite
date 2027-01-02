@@ -32,7 +32,7 @@ import plugin.abi_v1.{
 }
 import plugin.isolation.{WasmTiming, backstop_ns, clock_ns, native_heap, own_ns, real_wait_clock, set_clock, stalled_clock}
 import plugin.kept_code.{KeptCode}
-import plugin.thread_clock.{call_clock_ns, call_time_since, leave_out_waits}
+import plugin.thread_clock.{call_begins_ns, call_clock_ns, call_time_since, leave_out_waits}
 import plugin.wasm_bridge.{EndpointCall, FaultKind, PluginEndpoint, PluginFault, PluginRuntime}
 import plugin.wasm_capi.{
     Api, EXTERN_WORDS, INSTANCE_WORDS, Raw, TRAP_INTERRUPT, TRAP_OUT_OF_FUEL, Trapped, UPDATE_DEADLINE_CONTINUE,
@@ -2068,7 +2068,7 @@ impl WasmInstance {
         if self.limits.fuel >= 0 and u64.wrap(self.limits.fuel) < fuel { fuel = u64.wrap(self.limits.fuel) }
         let cap = if not self.limits.untimed and self.limits.cap_ns > 0 and self.limits.cap_ns < ms * 1000000 { self.limits.cap_ns } else { 0u64 }
         var s = self.take_state()
-        s.value.call_start = if self.limits.began_ns != 0 { self.limits.began_ns } else { call_clock_ns() }
+        s.value.call_start = if self.limits.began_ns != 0 { self.limits.began_ns } else if self.limits.untimed { call_clock_ns() } else { call_begins_ns() }
         s.value.cpu_start = if self.limits.cpu_floor != 0 { self.limits.cpu_floor } else { unsafe { cx_clock_thread_cpu_ns() } }
         // Untimed, the deadline only ever moves on: fuel stops the call.
         s.value.call_budget_ns = if self.limits.untimed { u64.MAX } else { ms * 1000000 }
