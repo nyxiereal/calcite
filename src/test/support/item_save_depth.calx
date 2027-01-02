@@ -227,6 +227,64 @@ fn returns(v: Vanilla, rsa: RsaKey, codecs: ItemCodecs, disconnect: bool, room: 
     assert(after.items.contains(some(stack("coal", 508, 5 - room))) and after.items.contains(some(stack("diamond", 508, 2))), "wrong recovered counts")
 }
 
+fn diamonds(saved: JavaHashMap<String, Tag>, codecs: ItemCodecs) -> (i32, i32) {
+    var held = 0
+    for entry in Inventory.read(saved, codecs).items {
+        held += count_of(entry)
+    }
+    if not saved.contains("calcite:pending_returns") { return (held, 0) }
+    let Tag.List(pending) = saved["calcite:pending_returns"] else panic("returns are no list")
+    var waiting = 0
+    for entry in pending {
+        waiting += count_of(codecs.saved_stack(entry))
+    }
+    return (held, waiting)
+}
+
+// Vanilla doesn't save the cursor or an open menu's own slots, so a crash loses them. A save in
+// play keeps them for the next join. One as the player leaves or the server stops doesn't, as
+// those stacks are dropped into the world right after it.
+fn cursor_kept(v: Vanilla, rsa: RsaKey, codecs: ItemCodecs, leaves: bool) {
+    let folder = "build/test_cursor_kept_{leaves}"
+    var rig = saving(v, rsa, folder, true)
+    var inv = Inventory.empty()
+    inv.items[0] = some(stack("diamond", 0, 8))
+    seed(folder, inv, EnderChest.empty())
+    let c = rig.join("Tester")
+    rig.console("gamemode survival Tester")
+    // Half of them on the cursor, then one of those in the crafting grid.
+    for (slot, button) in [(36i16, 1i8), (1i16, 1i8)] {
+        let state = rig.clients[c].state_id
+        rig.send(c, click_slot(0, state, slot, button, PICKUP))
+        rig.tick()
+    }
+    rig.console("save-all flush")
+    rig.tick()
+    let crashed = player(folder)
+    assert(diamonds(crashed, codecs) == (4, 4), "a save in play lost the cursor or the grid")
+
+    // The server that comes back after a crash has only that file. Its inventory can be full.
+    let back = "build/test_cursor_back_{leaves}"
+    var again = saving(v, rsa, back, true)
+    let files = PlayerFiles { folder: "{back}/players/data" }
+    var lines = List<Entry>()
+    files.save(GameProfile.offline("Tester").id, "Tester", Tag.Compound(crashed), mut lines)
+    _ = again.join("Tester")
+    again.tick_n(41)
+    stopped(mut again)
+    assert(diamonds(player(back), codecs) == (8, 0), "the stacks didn't come back once")
+
+    // Without a crash nothing comes back twice.
+    if leaves {
+        rig.net.close(rig.clients[c].conn)
+        rig.clients[c].closed = true
+        rig.settle()
+        rig.tick()
+    }
+    stopped(mut rig)
+    assert(diamonds(player(folder), codecs) == (4, 0), "stacks dropped as the menus closed were saved too")
+}
+
 fn copy_raw(slot: i32) -> String {
     return #"{type:"minecraft:copy_custom_data",source:"this",ops:[{source:'Inventory[#{slot}].components."test:raw"',target:"v",op:"replace"}]}"#
 }
@@ -2059,6 +2117,7 @@ pub fn run_rolls() {
 
 pub fn run_containers() {
     let env = depth_env()
+    for leaves in [true, false] { cursor_kept(env.v, env.rsa, env.codecs, leaves) }
     let loot = loot_tables(env.v)
     fishing(loot, env.rsa, env.codecs)
     forced_loot(loot, env.rsa)

@@ -21856,7 +21856,7 @@ impl Network {
         // the journal goes on (CAL-3049). In a flush the chunks don't wait for the players' files then.
         let held = self.journal_every > 0 and not (if let s = self.saving { s.is_held() } else { true })
         if held { self.hold_saves() }
-        self.save_players()
+        self.save_players(staying: true)
         self.rpc_notify("server/saving", none)
         var complete = true
         var flush_savers = FlushSavers { left: 0, chunks: 0 }
@@ -22182,8 +22182,8 @@ impl Network {
         }
     }
 
-    // Saves each player in the world, as `PlayerList.saveAll` does.
-    fn save_players(mut self) {
+    // Saves each player in the world, as `PlayerList.saveAll` does. `staying` is whether they play on.
+    fn save_players(mut self, staying: bool = false) {
         self.journal_now()
         var all = Deque<Save>()
         for i in 0..self.connections.len() {
@@ -22192,7 +22192,7 @@ impl Network {
             }
             if let cx_cb_11329 = self.connections[i] {
                 let con = cx_cb_11329.value else panic("empty conn")
-                var more = self.player_saves(con, con.player.stats, true)
+                var more = self.player_saves(con, con.player.stats, true, staying)
                 while let s = more.pop_first() {
                     all.push_last(s)
                 }
@@ -22294,12 +22294,8 @@ impl Network {
             }
         }
         let (px, pz) = ridden ?? (con.player.x, con.player.z)
-        var pending = con.player.pending_returns.copy()
-        for stack in menu_drops(con.player) {
-            if not self.can_drop(stack) {
-                pending.push(bundle_unmarked(stack).0)
-            }
-        }
+        // Only players in the world are journaled. One who leaves is saved by `player_saves`.
+        let pending = self.saved_pending(con, true)
         let empty_inv = con.player.inventory.items_mask == 0u64 and con.player.inventory.equip_mask == 0u32
         let has_recipes = self.world.recipes != none
         let empty_book = con.player.recipe_book.is_empty_book()
@@ -22382,9 +22378,25 @@ impl Network {
         if let s = self.advancements_save(con) { out.push(s) }
     }
 
+    // The stacks outside `con`'s inventory that their next join gives back: what didn't fit before,
+    // and what they hold on the cursor or left in an open menu. Vanilla's save has no place for
+    // those, so a crash would lose them. A save as they leave, or as the server stops, comes
+    // just before their menus are removed and drop what they can into the world. It keeps only
+    // what can't be dropped, or those stacks would be there twice.
+    fn saved_pending(self, con: Connection, staying: bool) -> List<Tag> {
+        let keeps = staying and not self.halted
+        var pending = con.player.pending_returns.copy()
+        for stack in menu_drops(con.player) {
+            if keeps or not self.can_drop(stack) {
+                pending.push(bundle_unmarked(stack).0)
+            }
+        }
+        return pending
+    }
+
     // What `save_player_as` saves of `con`'s player, in order: their data, then, with
-    // `progress`, their statistics and their advancements.
-    fn player_saves(self, con: Connection, stats: PlayerStats, progress: bool) -> Deque<Save> {
+    // `progress`, their statistics and their advancements. `staying` is whether they play on.
+    fn player_saves(self, con: Connection, stats: PlayerStats, progress: bool, staying: bool = false) -> Deque<Save> {
         var out = Deque<Save>()
         let p = con.profile else return out
         var tag = self.saved_player(con, p.id)
@@ -22397,14 +22409,7 @@ impl Network {
         if let receipts = con.item_receipts {
             tag.insert(String("calcite:item_transactions"), receipts.value.copy())
         }
-        // Disconnect saves before removing the menus. Snapshot only what cannot
-        // become an item entity, at the same depth as Inventory and EnderItems.
-        var pending = con.player.pending_returns.copy()
-        for stack in menu_drops(con.player) {
-            if not self.can_drop(stack) {
-                pending.push(bundle_unmarked(stack).0)
-            }
-        }
+        let pending = self.saved_pending(con, staying)
         if not pending.is_empty() {
             tag.insert("calcite:pending_returns", Tag.List(pending))
         }
@@ -145081,7 +145086,7 @@ impl Network {
         for known in sent { self.read_pack_registry(resources, known.registry, known.folder) }
         // Their save starts with a journal batch, which has every entity (CAL-3193).
         self.read_before_pause()
-        self.save_players()
+        self.save_players(staying: true)
         let was_advancements = self.world.advancements.copy()
         let was_recipes = self.world.recipes.copy()
         self.world.registries = some(registries.copy())
