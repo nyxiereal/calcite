@@ -4900,9 +4900,10 @@ fn run(net: Net, network: mut Network, start: Instant, console: mut Receiver<Con
         // A stop tells the supervisor itself as it begins, before its saves (CAL-1756).
         network.supervised_on(restarter.supervisor())
         let before = unsafe { Instant.now() }.nanos_since(start)
-        let idle_now = not network.stopping() and rcon == none and bar == none and not restarter.prewarming() and waiting_empty_update == none and waiting_restart_update == none and network.can_deep_idle()
+        let idle_now = not network.stopping() and rcon == none and bar == none and restarter.can_restart() and waiting_empty_update == none and waiting_restart_update == none and network.can_deep_idle()
         if idle_now and not deep_idle {
             deep_idle = true
+            out.flush_buffered()
             if let w = watch.take() {
                 var s = w
                 s.send(Watch.Pause)
@@ -5220,6 +5221,7 @@ fn run(net: Net, network: mut Network, start: Instant, console: mut Receiver<Con
                 if let up = mut updater { moment_due = up.begin_restart() }
             }
             if moment_due {
+                deep_idle = false
                 if let w = watch.take() {
                     var s = w
                     s.send(Watch.Next(now + 120000000000, f32.nearest(network.tick_nanos()) / 1000000.0f32))
@@ -5243,6 +5245,7 @@ fn run(net: Net, network: mut Network, start: Instant, console: mut Receiver<Con
                 }
             }
             if begin_restart {
+                deep_idle = false
                 let ask = network.take_restart()!
                 if let w = watch.take() {
                     var s = w
@@ -5299,6 +5302,7 @@ fn run(net: Net, network: mut Network, start: Instant, console: mut Receiver<Con
             // A new process warming for a restart asked for, which ran on till it's warm: the restart
             // runs now, between ticks as one asked for does (CAL-909).
             if not network.stop_queued() and restarter.prewarm_ready(mut network) {
+                deep_idle = false
                 if let w = watch.take() {
                     var s = w
                     s.send(Watch.Next(now + 120000000000, f32.nearest(network.tick_nanos()) / 1000000.0f32))
@@ -5345,7 +5349,7 @@ fn run(net: Net, network: mut Network, start: Instant, console: mut Receiver<Con
             // When deep-idle (paused-when-empty with no active work) and no events woke us,
             // skip the 50ms tick and return to `net.poll`.
             if deep_idle {
-                let still_idle = events.is_empty() and not signalled and handed_input.is_empty() and not ran_console and not network.stopping() and rcon == none and bar == none and not restarter.prewarming() and waiting_empty_update == none and waiting_restart_update == none and network.can_deep_idle() and not emptied.due(now)
+                let still_idle = events.is_empty() and not signalled and handed_input.is_empty() and not ran_console and not network.stopping() and rcon == none and bar == none and restarter.can_restart() and waiting_empty_update == none and waiting_restart_update == none and network.can_deep_idle() and not emptied.due(now)
                 if still_idle {
                     if let new_loc = network.log_to_with(mut out, true) {
                         updater_locale(mut updater, new_loc)

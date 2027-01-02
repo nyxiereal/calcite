@@ -6,7 +6,9 @@ module test.agents_world
 import server.agent_mcp.{AgentAnswer, AgentCall, mcp_answer}
 import server.agent_tools.{run_agent_call}
 import server.agents.{Agent, AgentLevel, Agents}
+import server.commands.{MomentAsk}
 import server.management.{Job, ToManagement}
+import server.network.{MomentBy}
 import std.bytes.{from_base64}
 import std.crypto.{RsaKey}
 import std.image.{Color, Image}
@@ -92,6 +94,18 @@ fn crowded(rig: mut Rig) {
         assert(rig.server.can_deep_idle() == (answered == 60), "with {answered} calls answered, the server would sleep: {rig.server.can_deep_idle()}")
     }
     println("60 calls took {passes} passes")
+    // Queued or active moments keep the main loop awake between ticks (CAL-4300).
+    let asker = MomentBy { name: String("console") }
+    rig.server.ask_moment(MomentAsk.Save(String("cal4300")), asker.copy())!
+    assert(not rig.server.can_deep_idle(), "queued moment let the server deep-idle")
+    assert(rig.server.take_moment() != none, "queued moment was not taken")
+    assert(not rig.server.can_deep_idle(), "active moment let the server deep-idle")
+    rig.server.moment_over(asker, String("saved"), none)
+    assert(rig.server.can_deep_idle(), "finished moment kept the server awake")
+    rig.server.keep_before()
+    assert(not rig.server.can_deep_idle(), "moment keeping previous files let the server deep-idle")
+    rig.server.before_kept(none)
+    assert(rig.server.can_deep_idle(), "finished keeping previous files kept the server awake")
 }
 
 pub fn main() {
