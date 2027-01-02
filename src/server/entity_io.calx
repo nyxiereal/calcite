@@ -484,6 +484,8 @@ pub struct EntityIoState {
     pending_encoded: Map<i64, List<u8>?> = Map<i64, List<u8>?>()
     closed: bool = false
     wal: Journal? = none
+    wal_setup: JournalSetup? = none
+    wal_reopen: bool = false
     folder_key: String = String()
     // The number of the last full save whose base it was told of (CAL-1976).
     gen: u64 = 0
@@ -671,10 +673,42 @@ impl EntityIoState {
 
     /// For tests: the log's next `count` batches can't be synced.
     pub fn fail_wal_syncs(mut self, count: u32) {
+        self.ensure_wal()
         if let j = self.wal.take() {
             var journal = j
             journal.fail_syncs(count)
             self.wal = some(journal)
+        }
+    }
+
+    // Closes the rescue WAL handle and stops any background merge thread (CAL-4299).
+    fn close_wal(mut self, forget: bool) {
+        if let j = self.wal.take() {
+            var log = j
+            log.close()
+        }
+        if forget {
+            self.wal_setup = none
+            self.wal_reopen = false
+        }
+    }
+
+    // Reopens a WAL closed at `Ask.Seal` lazily on the first write after `Ask.Unseal`, so
+    // `unseal_world` can remove old journal files and open a fresh journal before any write runs.
+    fn ensure_wal(mut self) {
+        if self.wal != none or not self.wal_reopen { return }
+        self.wal_reopen = false
+        let setup = self.wal_setup.copy() else return
+        var logged = List<Entry>()
+        var opened = Journal.open(setup, String(), mut logged)
+        opened.since_base(self.gen)
+        self.wal = some(opened)
+        self.wal_failed = false
+        self.wal_failed_at = none
+        self.invalidate_journaled()
+        if not logged.is_empty() {
+            self.done.send(EntityDone.Wrote(logged))
+            self.waker.wake()
         }
     }
 
@@ -702,6 +736,7 @@ impl EntityIoState {
     }
 
     fn journal_pending_with(mut self, ignore_gate: bool) -> bool {
+        self.ensure_wal()
         let j = self.wal.take() else return true
         var journal = j
         if not journal.active() {
@@ -806,6 +841,7 @@ impl EntityIoState {
     // rescue-journal frame and queues its encoded per-region batches for step-by-step flushing so
     // `self.writes` stays strictly <= WRITE_HARD_CAP and waiting reads interleave between regions.
     fn commit_oversized_batch(mut self, items: List<(ChunkPos, Tag?, u64)>, coalesced: List<bool>) -> bool {
+        self.ensure_wal()
         var encoded = List<(ChunkPos, List<u8>?)>()
         var entries = List<(String, u64, List<u8>)>()
         var force = List<bool>()
@@ -1436,7 +1472,10 @@ impl EntityIoState {
         let base_good = self.base_good()
         let seal_good = self.seal_good()
         match ask {
-            Ask.Unseal => self.sealed = false,
+            Ask.Unseal => {
+                self.sealed = false
+                self.wal_reopen = self.wal_setup != none
+            },
             Ask.Seal(to) => {
                 var reply = to
                 reply.send(seal_good)
@@ -1868,6 +1907,7 @@ pub fn step_entity_io(s: mut EntityIoState, asks: mut Receiver<Ask>, wait_for_as
                 s.storage.journal_alone(mut held)
                 s.tell(held)
             }
+            s.close_wal(false)
             s.sealed = true
             var reply = to
             reply.send(drain_ok and s.seal_good())
@@ -2039,6 +2079,8 @@ pub fn step_entity_io(s: mut EntityIoState, asks: mut Receiver<Ask>, wait_for_as
             }
         },
         Ask.Journal(setup, key) => {
+            s.close_wal(true)
+            s.wal_setup = some(setup.copy())
             var logged = List<Entry>()
             var opened = Journal.open(setup, String(), mut logged)
             opened.since_base(s.gen)
@@ -2086,10 +2128,7 @@ pub fn step_entity_io(s: mut EntityIoState, asks: mut Receiver<Ask>, wait_for_as
             if seq == PASSED {
                 s.past = true
                 s.keeps = true
-                if let j = s.wal.take() {
-                    var log = j
-                    log.close()
-                }
+                s.close_wal(true)
                 s.wal_failed = false
                 s.wal_failed_at = none
             }
@@ -2185,6 +2224,7 @@ pub fn step_entity_io(s: mut EntityIoState, asks: mut Receiver<Ask>, wait_for_as
             }
             var lines = List<Entry>()
             on_io(logged, mut lines)
+            s.close_wal(true)
             s.unstored.clear()
             s.closed = true
             s.done.send(EntityDone.Closed(lines, flushed))

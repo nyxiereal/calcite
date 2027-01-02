@@ -27,7 +27,7 @@ import server.network.{LoginSettings, Network, StatusInfo}
 import server.play.{World}
 import server.saving.{Save, Saving}
 import server.status.{ServerStatus}
-import std.fs.{copy_dir_all, exists, is_dir, make_dir_all, read, remove_dir_all, temp_dir, write}
+import std.fs.{copy_dir_all, exists, is_dir, make_dir_all, read, remove_dir_all, remove_file, temp_dir, write}
 import std.net.{Event, Net, Waker}
 import std.path.{join}
 import std.thread.{Task}
@@ -1821,6 +1821,64 @@ fn test_entity_journal_start_failure_uses_locale() {
     cleanup_dir(base)
 }
 
+// `Ask.Seal` and `Ask.Close` close the rescue WAL handle (and stop any background merge thread)
+// before replying, while `Ask.Unseal` lazily reopens on the next write (CAL-4299).
+fn test_entity_seal_and_close_release_wal() {
+    let base = fresh_dir("entity-seal-close-wal")
+    let ents = join(base.copy(), "entities")
+    let rescue = join(base.copy(), "rescue")
+    make_dir_all(ents.copy())!
+    make_dir_all(rescue.copy())!
+
+    let net = Net.new()!
+    var jobs = EntityJobs.new(ents.copy(), Compression.Deflate, net.waker()!, false)
+    jobs.journal(
+        JournalSetup {
+            folder: rescue.copy(),
+            level: String("world"),
+            max_bytes: 1 << 30,
+            id: String("4299"),
+            started_ms: 5,
+            prefix: String("entities-minecraft_overworld"),
+        },
+        String("entities"),
+    )
+    let pos_a = ChunkPos { x: 0, z: 0 }
+    let pos_b = ChunkPos { x: 1, z: 0 }
+    let tag_a = entity_tag(pos_a, "minecraft:pig", "10.0")
+    let tag_b = entity_tag(pos_b, "minecraft:cow", "10.0")
+    jobs.write_at(pos_a, some(tag_a), 10)
+    jobs.flush()
+    let before_seal = journal_files(rescue.copy(), String("entities-minecraft_overworld"))
+    assert(not before_seal.is_empty(), "expected entity WAL file before seal")
+
+    assert(jobs.seal() == none, "entity jobs must seal cleanly")
+    for (_, path) in before_seal {
+        remove_file(path.copy())!
+    }
+    assert(journal_files(rescue.copy(), String("entities-minecraft_overworld")).is_empty(), "entity WAL files must be removable after seal")
+
+    jobs.unseal()
+    jobs.write_at(pos_b, some(tag_b), 20)
+    jobs.flush()
+    let after_unseal = journal_files(rescue.copy(), String("entities-minecraft_overworld"))
+    assert(not after_unseal.is_empty(), "expected entity WAL to reopen lazily on write after unseal")
+
+    jobs.close()
+    var events = List<Event>()
+    for _ in 0..500 {
+        _ = jobs.take_done()
+        if jobs.closing() == 0 { break }
+        net.poll(20, mut events)
+    }
+    assert(jobs.closing() == 0, "entity jobs did not close")
+    for (_, path) in after_unseal {
+        remove_file(path.copy())!
+    }
+    assert(journal_files(rescue.copy(), String("entities-minecraft_overworld")).is_empty(), "entity WAL files must be removable after close")
+    remove_dir_all(base)!
+}
+
 pub fn main() {
     test_entity_io_read_priority_and_region_batching()
     test_entity_io_bounded_ingestion_and_hard_cap_read_fairness()
@@ -1844,5 +1902,6 @@ pub fn main() {
     test_saving_failed_append_then_flush_recovery()
     test_entity_journal_start_failure_uses_locale()
     test_entity_io_idle_retry_liveness_and_disconnect()
+    test_entity_seal_and_close_release_wal()
     println("ok")
 }
