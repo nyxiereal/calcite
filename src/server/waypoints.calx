@@ -1496,6 +1496,9 @@ impl Waypoints {
         var l = cur
         reset_link_fast(mut l, src, bx, by, bz, cx, cz, uuid, style, color, rcv)
         let new_kind = l.kind
+        if cur_kind != BLOCK and new_kind == BLOCK {
+            self.flush_source_block(source)
+        }
         self.switch_kind_index(cur_kind, new_kind, rcv_id, source, at, true)
         if new_kind == BLOCK {
             push_shared_block_batch(mut out, rcv_id, TRACK, 2, mut last_tag, mut cached_block_body, uuid, style, color, bx, by, bz)
@@ -1665,6 +1668,9 @@ impl Waypoints {
         }
         self.scratch_slots = some(slots)
         for (old_kind, new_kind, src_id, at, pos) in deferred {
+            if new_kind == BLOCK {
+                self.flush_source_block(src_id)
+            }
             self.switch_kind_index(old_kind, new_kind, receiver, src_id, at, true)
             if new_kind == BLOCK {
                 self.sync_source_block_after_put(src_id, true, pos)

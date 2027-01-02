@@ -700,6 +700,119 @@ fn receiver_reconnect_picks_up_updated_source_icon() {
     run_parity_seek(mut fast, mut reference, bs, 0, "b1 receiver seek reconnect fresh icon")
 }
 
+fn receiver_reconnect_flushes_dirty_source_block() {
+    // Regression test for CAL-4304: source 1 moves on the fast block path so `source_block_dirty`
+    // holds its deferred position (2, -60, 0) for existing BLOCK receiver 2 (whose stored link
+    // still holds (1, -60, 0)). Before 1's own source update runs for a step to x = 3.5, CHUNK
+    // receiver 3 moves into view of 1 so `update_receiver_non_block_fast` resets 3 <- 1 to BLOCK
+    // at (3, -60, 0). Flushing 1's dirty block state before updating the index and syncing
+    // `source_block` keeps receiver 2's stored block at (2, -60, 0) rather than dropping it back
+    // to stale (1, -60, 0), without overwriting receiver 3's fresh (3, -60, 0).
+    var fast = Waypoints()
+    var reference = Waypoints()
+    var p1 = player(1, 0.5, 0.5, 4)
+    let p2 = player(2, 10.5, 0.5, 4)
+    let p3 = player(3, 140.5, 0.5, 4)
+    var init_f = List<Told>()
+    var init_r = List<Told>()
+    fast.add_player(1, [p1.copy()], true, mut init_f)
+    reference.add_player(1, [p1.copy()], true, mut init_r)
+    fast.add_player(2, [p1.copy(), p2.copy()], true, mut init_f)
+    reference.add_player(2, [p1.copy(), p2.copy()], true, mut init_r)
+    fast.add_player(3, [p1.copy(), p2.copy(), p3.copy()], true, mut init_f)
+    reference.add_player(3, [p1.copy(), p2.copy(), p3.copy()], true, mut init_r)
+    assert_exact_told_equal(init_f, init_r, "cal4304 init")
+
+    // Step 1 populates `source_uniform_icon[1]` and `source_block[1] = (1, -60, 0)`;
+    // step 2 takes `fast_uniform_block` so `source_block_dirty` holds deferred `(2, -60, 0)`
+    // while `links[2 <- 1]` still holds `(1, -60, 0)`.
+    p1.x = 1.5
+    var bs: List<Beacon> = [p1.copy(), p2.copy(), p3.copy()]
+    run_parity_move(mut fast, mut reference, bs, 0, "cal4304 source 1 step 0 -> 1")
+    bs[0].x = 2.5
+    run_parity_move(mut fast, mut reference, bs, 0, "cal4304 source 1 step 1 -> 2")
+
+    // Source 1 advances in peers to x=3 before its own source update runs; receiver 3 moves into
+    // view so `update_receiver_non_block_fast` resets 3 <- 1 from CHUNK to BLOCK at (3, -60, 0).
+    bs[0].x = 3.5
+    bs[2].x = 12.5
+    bs[2].center_x = 0
+    fast.invalidate_receiver_view(3, false, view_of(bs[2]))
+    run_parity_move(mut fast, mut reference, bs, 2, "cal4304 receiver 3 move CHUNK -> BLOCK")
+
+    // Now source 1 steps back to x=1: receiver 2 was last told x=2 (not stale x=1), so both
+    // fast and reference must emit an update to receiver 2.
+    bs[0].x = 1.5
+    run_parity_move(mut fast, mut reference, bs, 0, "cal4304 source 1 step back to 1")
+
+    // Sibling path in `step_source_link_fast`: stage a deferred icon+position update in
+    // `source_block_dirty` + `source_uniform_icon` via `step_block_fast_view`, then run a
+    // same-block `update_moved_fast` where `step_source_link_fast` resets `3 <- 1` from
+    // `CHUNK -> BLOCK`. Without flushing before `switch_kind_index`, `update_moved_fast` drops
+    // `source_uniform_icon[1]` on `became_block` before receiver 2's stored link receives the
+    // deferred icon and position.
+    var sfast = Waypoints()
+    var sref = Waypoints()
+    var sp1 = player(1, 16.5, 0.5, 2)
+    let sp2 = player(2, 20.5, 0.5, 4)
+    let sp3 = player(3, 100.5, 0.5, 4)
+    var sinit_f = List<Told>()
+    var sinit_r = List<Told>()
+    sfast.add_player(1, [sp1.copy()], true, mut sinit_f)
+    sref.add_player(1, [sp1.copy()], true, mut sinit_r)
+    sfast.add_player(2, [sp1.copy(), sp2.copy()], true, mut sinit_f)
+    sref.add_player(2, [sp1.copy(), sp2.copy()], true, mut sinit_r)
+    sfast.add_player(3, [sp1.copy(), sp2.copy(), sp3.copy()], true, mut sinit_f)
+    sref.add_player(3, [sp1.copy(), sp2.copy(), sp3.copy()], true, mut sinit_r)
+    assert_exact_told_equal(sinit_f, sinit_r, "cal4304 sibling init")
+    expect(sfast.src_non_block_count(1) == 1, "cal4304 sibling starts with 1 CHUNK link from 1")
+
+    // Step 1 caches `source_block`, `source_uniform_icon`, `source_chunk`, and `rcv_chunk_view`.
+    sp1.x = 17.5
+    var sbs: List<Beacon> = [sp1.copy(), sp2.copy(), sp3.copy()]
+    run_parity_move(mut sfast, mut sref, sbs, 0, "cal4304 sibling step 16 -> 17")
+
+    // Step 2 stages a new color + 2-block jump into `source_block_dirty` via `step_block_fast_view`.
+    sbs[0].x = 19.5
+    sbs[0].color = some(0x224466)
+    {
+        let m = sbs[0].copy()
+        let step = sfast.step_block_fast_view(m.id, 19, -60, 0, m.center_x, m.center_z, m.view, m.transmit, m.receive, false, false, some((m.uuid, m.style.copy(), m.color)))
+        check(step != none, "cal4304 sibling step_block_fast_view must succeed")
+        var f_out = List<Told>()
+        if let (rcvs, op, body) = step {
+            for r in rcvs {
+                f_out.push(Told { receiver: r, operation: op, body: body.copy() })
+            }
+        }
+        var r_out = List<Told>()
+        sref.update_moved(m.id, true, true, sbs, true, mut r_out)
+        assert_exact_told_equal(f_out, r_out, "cal4304 sibling deferred icon TRACK")
+    }
+
+    // Step 3 widens sp3's view to include chunk 1 (`|1 - 6| <= 5`) and runs a same-block
+    // `update_moved_fast` for sp1 (`blocks == false`, `skip_chunks == false`), resetting
+    // `3 <- 1` from CHUNK to BLOCK inside `step_source_link_fast`.
+    sbs[2].view = 5
+    sfast.invalidate_receiver_view(3, true, view_of(sbs[2]))
+    sbs[0].x = 19.6
+    {
+        let m = sbs[0].copy()
+        var batches = List<ToldBatch>()
+        let ran = sfast.update_moved_fast(m.id, view_of(m), m.uuid, m.style.copy(), m.color, m.transmit, m.receive, false, false, 0, TestPeers { beacons: sbs.copy() }, mut batches)
+        check(ran, "cal4304 sibling update_moved_fast must succeed")
+        var r_out = List<Told>()
+        sref.update_moved(m.id, true, true, sbs, true, mut r_out)
+        assert_exact_told_equal(flatten_batches(batches), r_out, "cal4304 sibling CHUNK -> BLOCK reset")
+    }
+    expect(sfast.src_non_block_count(1) == 0, "cal4304 sibling 3 <- 1 must transition to BLOCK")
+
+    // Step 4 steps sp1 by 1 block: receiver 2's stored link must have flushed to (19, -60, 0) with
+    // color 0x224466, emitting UPDATE with the new color matching `sref`.
+    sbs[0].x = 20.6
+    run_parity_move(mut sfast, mut sref, sbs, 0, "cal4304 sibling step 19 -> 20 after flush")
+}
+
 fn source_move_preserves_interleaved_receiver_dispatch_order() {
     // Regression test for B2: when a source's links in insertion order alternate BLOCK / CHUNK /
     // BLOCK / AZIMUTH / BLOCK, `update_moved_fast` must dispatch receivers in exact insertion order
@@ -1269,6 +1382,7 @@ pub fn main() {
     a_range_that_comes_back_is_looked_at()
     diagonal_and_multi_block_steps_use_step_block_fast()
     receiver_reconnect_picks_up_updated_source_icon()
+    receiver_reconnect_flushes_dirty_source_block()
     source_move_preserves_interleaved_receiver_dispatch_order()
     receiver_mixed_links_transition_matches_baseline()
     incremental_fast_path_parity_all_transitions()
