@@ -154379,7 +154379,11 @@ impl Network {
                     return none
                 }
                 if asks.data { self.live_data_asked(d, id) }
-                let players = if asks.related { self.players_looted(d, asks) } else { List<(i32, LootEntity)>() }
+                var players = List<(i32, LootEntity)>()
+                if asks.related {
+                    let about = self.ids_about_in(d, id, 2)
+                    players = self.players_about(d, about, asks)
+                }
                 // Its inventory read where its slots are asked (CAL-490).
                 if not asks.slots.is_empty() {
                     self.ready_inventory_of(d, id)
@@ -154409,7 +154413,11 @@ impl Network {
         if d >= self.entities.len() or self.entities[d] == none {
             return some(one)
         }
-        let players = if asks.related { self.players_looted(d, asks.copy()) } else { List<(i32, LootEntity)>() }
+        var players = List<(i32, LootEntity)>()
+        if asks.related {
+            let about = self.ids_about_in(d, id, 2)
+            players = self.players_about(d, about, asks.copy())
+        }
         // Its inventory read where its slots are asked (CAL-490, CAL-674).
         if not asks.slots.is_empty() {
             self.ready_inventory_of(d, id)
@@ -154581,7 +154589,7 @@ impl Network {
 
     // `base`, what has the body `body`, lent out of the level `d`'s entities, as loot reads it,
     // with what `asks` asks of the entities about it, `Entities.lent_related`, from the entities
-    // where they're kept, the level's players as `players_looted` has them and `extra`; `base` as
+    // where they're kept, the level's players as `players_about` has them and `extra`; `base` as
     // it is where the entities are out (CAL-962).
     fn lent_related(mut self, d: usize, base: own LootEntity, body: Body, target: i32?, mob: bool, asks: Asks, extra: List<(i32, LootEntity)>) -> LootEntity {
         if not asks.related and not (asks.data and not body.passengers.is_empty()) {
@@ -154605,7 +154613,22 @@ impl Network {
         // lent_related fill in the empty lists when those relationships were requested.
         var players = List<(i32, LootEntity)>()
         if asks.related and (not body.passengers.is_empty() or body.vehicle != none or (mob and target != none)) {
-            players = self.players_looted(d, asks.copy())
+            var about = List<i32>()
+            for r in body.passengers {
+                about.push(r)
+                list.ids_about(r, 1, mut about)
+            }
+            if let v = body.vehicle {
+                about.push(v)
+                list.ids_about(v, 1, mut about)
+            }
+            if mob {
+                if let t = target {
+                    about.push(t)
+                    list.ids_about(t, 1, mut about)
+                }
+            }
+            players = self.players_about(d, about, asks.copy())
             for p in extra {
                 players.push(p.copy())
             }
@@ -154750,6 +154773,19 @@ impl Network {
         let about = self.ids_related(d, id, rides)
         let players = self.players_about(d, about, asks)
         return self.with_related(d, id, rides, base, asks, players)
+    }
+
+    // The IDs `loot_entity_asked` can look up among players for entity `id` in level `d` (CAL-4294).
+    fn ids_about_in(self, d: usize, id: i32, depth: i32) -> List<i32> {
+        var about = List<i32>()
+        if d < self.entities.len() {
+            if let boxed = self.entities[d] {
+                if let here = boxed.value {
+                    here.list.ids_about(id, depth, mut about)
+                }
+            }
+        }
+        return about
     }
 
     // The IDs of what `player_related` reads of the player `id`: what rides them, what they ride
@@ -155572,7 +155608,12 @@ impl Network {
         }
         var known: LootEntity? = none
         if es.list.place(id) != none {
-            let players = if asks.related { self.players_looted(d, asks.copy()) } else { List<(i32, LootEntity)>() }
+            var players = List<(i32, LootEntity)>()
+            if asks.related {
+                var about = List<i32>()
+                es.list.ids_about(id, 2, mut about)
+                players = self.players_about(d, about, asks.copy())
+            }
             known = some(es.list.loot_entity_asked(id, asks, 2, players))
         }
         if texts_to_resolve(shared.value, all.copy()).is_empty() or d >= self.entities.len() or self.entities[d] != none {
@@ -204339,6 +204380,73 @@ fn players_about_a_copy() {
     assert(server.players_about(0, [7], Asks()).is_empty())
     let seen = server.players_about(0, [7, 2], Asks())
     assert(seen.len() == 1 and seen[0].0 == 2)
+}
+
+@test
+fn lent_related_and_asked_use_players_about() {
+    let net = Net.new()!
+    let (network, _) = ticking_server(net)
+    var server = network
+    assert(server.living_ready(0))
+    _ = server.players_about(0, List<i32>(), Asks())
+    assert(server.item_facts != none)
+    var es = server.take_entities(0)
+    var m1 = Mob.made(server.living_facts!, MobFacts.vanilla(0, [], []), HUSK, 0, 7, 123, 5.0, 64.0, 8.0)
+    m1.target = some(2)
+    var m2 = Mob.made(server.living_facts!, MobFacts.vanilla(0, [], []), HUSK, 0, 8, 124, 5.0, 64.0, 8.0)
+    m2.living.body.passengers.push(7)
+    var m3 = Mob.made(server.living_facts!, MobFacts.vanilla(0, [], []), HUSK, 0, 9, 125, 5.0, 64.0, 8.0)
+    m3.living.body.vehicle = some(2)
+    var m4 = Mob.made(server.living_facts!, MobFacts.vanilla(0, [], []), HUSK, 0, 10, 126, 5.0, 64.0, 8.0)
+    let m5 = Mob.made(server.living_facts!, MobFacts.vanilla(0, [], []), HUSK, 0, 11, 127, 5.0, 64.0, 8.0)
+    m4.target = some(11)
+    es.list.add_mob(m1.copy())
+    es.list.add_mob(m2.copy())
+    es.list.add_mob(m3.copy())
+    es.list.add_mob(m4.copy())
+    es.list.add_mob(m5.copy())
+    let asks = Asks { related: true }
+    // Unrelated mob targeting another mob must not snapshot player 2.
+    let reads0 = server.copy_players_read
+    let rel4 = server.lent_related_in(0, es.list, m4.loot_entity(), m4.living.body, m4.target, true, asks.copy(), List<(i32, LootEntity)>())
+    assert(server.copy_players_read == reads0)
+    let t4 = rel4.target ?? panic("missing target on m4")
+    assert(t4.len() == 1 and t4[0].id == some(11) and t4[0].kind == "minecraft:husk")
+    // Direct target (1 hop), passenger's target (2 hops), and direct vehicle resolve player 2 as a player.
+    let rel1 = server.lent_related_in(0, es.list, m1.loot_entity(), m1.living.body, m1.target, true, asks.copy(), List<(i32, LootEntity)>())
+    assert(server.copy_players_read == reads0 + 1)
+    let t1 = rel1.target ?? panic("missing target on m1")
+    assert(t1.len() == 1 and t1[0].id == some(2) and t1[0].kind == "minecraft:player")
+    let rel2 = server.lent_related_in(0, es.list, m2.loot_entity(), m2.living.body, m2.target, true, asks.copy(), List<(i32, LootEntity)>())
+    assert(server.copy_players_read == reads0 + 2)
+    let p2 = rel2.passengers ?? panic("missing passengers on m2")
+    assert(p2.len() == 1)
+    let t2 = p2[0].target.copy() ?? panic("missing nested target on m2 passenger")
+    assert(t2.len() == 1 and t2[0].id == some(2) and t2[0].kind == "minecraft:player")
+    let rel3 = server.lent_related_in(0, es.list, m3.loot_entity(), m3.living.body, m3.target, true, asks.copy(), List<(i32, LootEntity)>())
+    assert(server.copy_players_read == reads0 + 3)
+    let v3 = rel3.vehicle ?? panic("missing vehicle on m3")
+    assert(v3.len() == 1 and v3[0].id == some(2) and v3[0].kind == "minecraft:player")
+    server.put_entities(0, es)
+    // `entity_with_asks` and `loot_entity_asked(Picked.Entity)` skip unrelated players and resolve reachable ones.
+    let reads1 = server.copy_players_read
+    _ = server.entity_with_asks(0, 10, some(m4.loot_entity()), asks.copy()) ?? panic("missing unrelated entity_with_asks")
+    assert(server.copy_players_read == reads1)
+    let asked = server.entity_with_asks(0, 8, some(m2.loot_entity()), asks.copy()) ?? panic("missing entity_with_asks")
+    assert(server.copy_players_read == reads1 + 1)
+    let ap2 = asked.passengers ?? panic("missing passengers on entity_with_asks")
+    assert(ap2.len() == 1)
+    let at2 = ap2[0].target.copy() ?? panic("missing nested target on entity_with_asks")
+    assert(at2.len() == 1 and at2[0].id == some(2) and at2[0].kind == "minecraft:player")
+    let reads2 = server.copy_players_read
+    _ = server.loot_entity_asked(Picked.Entity(0, 10), asks.copy()) ?? panic("missing unrelated picked")
+    assert(server.copy_players_read == reads2)
+    let picked = server.loot_entity_asked(Picked.Entity(0, 8), asks.copy()) ?? panic("missing picked")
+    assert(server.copy_players_read == reads2 + 1)
+    let pp2 = picked.passengers ?? panic("missing passengers on picked")
+    assert(pp2.len() == 1)
+    let pt2 = pp2[0].target.copy() ?? panic("missing nested target on picked")
+    assert(pt2.len() == 1 and pt2[0].id == some(2) and pt2[0].kind == "minecraft:player")
 }
 
 // Inject a death in a test world. Exercise the actual item store, XP merge,
