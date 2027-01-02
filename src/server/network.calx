@@ -21856,7 +21856,7 @@ impl Network {
         // the journal goes on (CAL-3049). In a flush the chunks don't wait for the players' files then.
         let held = self.journal_every > 0 and not (if let s = self.saving { s.is_held() } else { true })
         if held { self.hold_saves() }
-        self.save_players(staying: true)
+        self.save_players()
         self.rpc_notify("server/saving", none)
         var complete = true
         var flush_savers = FlushSavers { left: 0, chunks: 0 }
@@ -22182,8 +22182,8 @@ impl Network {
         }
     }
 
-    // Saves each player in the world, as `PlayerList.saveAll` does. `staying` is whether they play on.
-    fn save_players(mut self, staying: bool = false) {
+    // Saves each player in the world, as `PlayerList.saveAll` does.
+    fn save_players(mut self) {
         self.journal_now()
         var all = Deque<Save>()
         for i in 0..self.connections.len() {
@@ -22192,7 +22192,7 @@ impl Network {
             }
             if let cx_cb_11329 = self.connections[i] {
                 let con = cx_cb_11329.value else panic("empty conn")
-                var more = self.player_saves(con, con.player.stats, true, staying)
+                var more = self.player_saves(con, con.player.stats, staying: true)
                 while let s = more.pop_first() {
                     all.push_last(s)
                 }
@@ -22211,27 +22211,27 @@ impl Network {
 
     // Saves the player's data, as `PlayerList.save` does: as it was read as they joined, or a
     // new player's, with where they are now (D189); then their statistics, `stats`, and their
-    // advancements (CAL-164). The departing player is out of their slot, so send their
+    // advancements (CAL-164). The player is out of their slot, so send their
     // files with the snapshot in one request. Neither side of a transfer can reach
     // the journal without the other, even if the saver drains after each request.
-    fn save_player_as(mut self, con: Connection, stats: PlayerStats) {
+    fn save_player_as(mut self, con: Connection, stats: PlayerStats, staying: bool) {
         if let d = mut self.driver.value { d.host.settle_service_writes() }
         if self.journal_every > 0 {
-            var files = self.player_saves(con, stats, true)
+            var files = self.player_saves(con, stats, staying)
             var live = List<Save>()
             while let s = files.pop_first() { live.push(s) }
             self.journal_snapshot_with([], live, true, false)
         } else {
-            self.hand_player_saves(con, stats)
+            self.hand_player_saves(con, stats, staying)
         }
     }
 
     // What `save_player_as` saves handed to the saver, with no journal batch first.
-    fn hand_player_saves(mut self, con: Connection, stats: PlayerStats) {
+    fn hand_player_saves(mut self, con: Connection, stats: PlayerStats, staying: bool = false) {
         var saving = self.saving.take() else return
-        var saves = self.player_saves(con, stats, true)
+        var saves = self.player_saves(con, stats, staying)
         while let s = saves.pop_first() {
-            saving.save(s, leaves: true)
+            saving.save(s, leaves: not staying)
         }
         self.saving = some(saving)
     }
@@ -22294,8 +22294,7 @@ impl Network {
             }
         }
         let (px, pz) = ridden ?? (con.player.x, con.player.z)
-        // Only players in the world are journaled. One who leaves is saved by `player_saves`.
-        let pending = self.saved_pending(con, true)
+        let pending = self.saved_pending(con, staying: true)
         let empty_inv = con.player.inventory.items_mask == 0u64 and con.player.inventory.equip_mask == 0u32
         let has_recipes = self.world.recipes != none
         let empty_book = con.player.recipe_book.is_empty_book()
@@ -22378,11 +22377,8 @@ impl Network {
         if let s = self.advancements_save(con) { out.push(s) }
     }
 
-    // The stacks outside `con`'s inventory that their next join gives back: what didn't fit before,
-    // and what they hold on the cursor or left in an open menu. Vanilla's save has no place for
-    // those, so a crash would lose them. A save as they leave, or as the server stops, comes
-    // just before their menus are removed and drop what they can into the world. It keeps only
-    // what can't be dropped, or those stacks would be there twice.
+    // A crash discards the cursor and menu inputs. Return them on login unless removal will
+    // drop them into the world. Stacks too deep to drop always need a return.
     fn saved_pending(self, con: Connection, staying: bool) -> List<Tag> {
         let keeps = staying and not self.halted
         var pending = con.player.pending_returns.copy()
@@ -22394,9 +22390,8 @@ impl Network {
         return pending
     }
 
-    // What `save_player_as` saves of `con`'s player, in order: their data, then, with
-    // `progress`, their statistics and their advancements. `staying` is whether they play on.
-    fn player_saves(self, con: Connection, stats: PlayerStats, progress: bool, staying: bool = false) -> Deque<Save> {
+    // Player data, statistics and advancements, in that order.
+    fn player_saves(self, con: Connection, stats: PlayerStats, staying: bool) -> Deque<Save> {
         var out = Deque<Save>()
         let p = con.profile else return out
         var tag = self.saved_player(con, p.id)
@@ -22414,9 +22409,6 @@ impl Network {
             tag.insert("calcite:pending_returns", Tag.List(pending))
         }
         out.push_last(Save.Player(p.id, p.name.copy(), Shared(Tag.Compound(tag))))
-        if not progress {
-            return out
-        }
         // Then their statistics, `ServerStatsCounter.save` (CAL-164).
         if let s = self.stats_save(con, stats) {
             out.push_last(s)
@@ -44984,7 +44976,7 @@ impl Network {
     fn persist_recovery(mut self, con: mut Connection, book: Shared<Tag>, receipt: Tag) -> Tag {
         con.recovery_receipts = some(book.copy())
         con.recovery_pending = true
-        self.save_player_as(con, con.player.stats)
+        self.save_player_as(con, con.player.stats, staying: true)
         con.recovery_save = self.recovery_saves.note()
         if not self.recovery_durable(con.recovery_save) {
             con.recovery_unreconciled = true
@@ -145086,7 +145078,7 @@ impl Network {
         for known in sent { self.read_pack_registry(resources, known.registry, known.folder) }
         // Their save starts with a journal batch, which has every entity (CAL-3193).
         self.read_before_pause()
-        self.save_players(staying: true)
+        self.save_players()
         let was_advancements = self.world.advancements.copy()
         let was_recipes = self.world.recipes.copy()
         self.world.registries = some(registries.copy())
@@ -183908,7 +183900,7 @@ impl Network {
         self.history_commit(mut con, "disconnect", force: true)
         if not self.halted or goodbye {
             if not fresh {
-                self.save_player_as(con, con.player.stats)
+                self.save_player_as(con, con.player.stats, staying: false)
                 fresh = true
             } else {
                 self.hand_player_saves(con, con.player.stats)
@@ -184108,7 +184100,7 @@ impl Network {
         }
         if not self.halted {
             if not fresh {
-                self.save_player_as(con, con.player.stats)
+                self.save_player_as(con, con.player.stats, staying: false)
                 fresh = true
             } else {
                 self.hand_player_saves(con, con.player.stats)
@@ -201003,6 +200995,27 @@ fn pickup_requires_a_deliverable_event() {
     assert(server.client_player_event(mut c, EVENT_ENTITY_UNLEASH, JavaHashMap<String, Tag>()).cancelled)
     assert(server.client_player_event(mut c, EVENT_ENTITY_EQUIP, JavaHashMap<String, Tag>()).cancelled)
     assert(not server.client_player_event(mut c, EVENT_ITEM_CONSUMED, JavaHashMap<String, Tag>()).cancelled)
+}
+
+@test
+fn refused_recovery_keeps_cursor() {
+    let net = Net.new()!
+    let (network, slot) = ticking_server(net)
+    var server = network
+    let dir = temp_dir()!
+    server.open_saving(PlayerFiles { folder: dir.copy() }, dir.copy())
+    var con = server.take_conn(slot)!
+    let profile = GameProfile.offline("Tester")
+    con.profile = some(profile.copy())
+    let diamond = stack_of("minecraft:diamond")
+    con.player.menu.carried = some(diamond.copy())
+    // A refused edit still saves its receipt while the player keeps playing.
+    _ = server.refuse_recovery(mut con, "test", 1, recovery_digest(diamond)!, "menu")
+    server.wait_saves()
+    var acc = Accounter.unlimited()
+    let saved = read_compressed("{dir}/{profile.id.to_string()}.dat", mut acc)!
+    remove_dir_all(dir)!
+    assert(saved.contains("calcite:pending_returns") and saved["calcite:pending_returns"] == Tag.List([diamond]), "receipt save lost the cursor")
 }
 
 @test

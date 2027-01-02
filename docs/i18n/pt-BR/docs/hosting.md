@@ -339,7 +339,7 @@ O Calcite mantém um diário de resgate, para que um crash perca uma fração de
 
 A cada quarto de segundo, no fim de um tick, o servidor escreve o que mudou em `rescue/<level-name>/`, na pasta do servidor, ao lado do mundo e não dentro dele. Quando `level-name` é um caminho, termina com `.` ou espaço, ou tem um caractere que o Windows não permite em um nome, como `:`, a pasta é `rescue-paths/<SHA-256 of level-name>/`. Para um mundo assim, leia `rescue/<level-name>/` abaixo como essa pasta. Tudo é escrito como aquele único tick deixou:
 
-- jogadores: posição, inventário, ender chest, XP, efeitos e o que eles montam, com as conquistas e estatísticas deles a cada 30 segundos;
+- jogadores: posição, inventário, itens no cursor e nos espaços de entrada dos menus abertos, ender chest, XP, efeitos e o que eles montam, com as conquistas e estatísticas deles a cada 30 segundos;
 - `level.dat` e os dados salvos que mudaram: pontuações, mapas, armazenamento de comandos, raids, a borda, o horário e o resto;
 - cada chunk alterado no jogo: blocos colocados ou quebrados, baús e outras entidades de bloco alterados;
 - as entidades ao redor de cada jogador, as que passaram de um chunk para outro e toda entidade carregada a cada 10 segundos.

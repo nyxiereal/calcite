@@ -13,7 +13,7 @@ import registry.components.{ItemCodecs}
 import resources.identifier.{Identifier}
 import server.log.{Entry}
 import std.crypto.{RsaKey}
-import std.fs.{is_file, make_dir_all, read}
+import std.fs.{copy_dir_all, is_file, make_dir_all, read, write}
 import std.net.{Net}
 import storage.chunk.{ChunkData, ChunkFormat, LoadCache}
 import storage.entities.{EntityChunk}
@@ -21,6 +21,7 @@ import storage.level.{Spawn}
 import storage.players.{PlayerFiles}
 import storage.region.{Compression, unpack}
 import storage.regions.{RegionStorage, encode_tag, unpack_root}
+import storage.rescue.{JournalSetup, Recovery, recover}
 import storage.world.{read_gzipped}
 import test.support.hostile.{Rig, Vanilla, answer, click_slot, load_vanilla_data, open_server, packet, stopped, use_item, use_on, with_registries}
 import world.advancements.{Advancement, Advancements}
@@ -227,62 +228,91 @@ fn returns(v: Vanilla, rsa: RsaKey, codecs: ItemCodecs, disconnect: bool, room: 
     assert(after.items.contains(some(stack("coal", 508, 5 - room))) and after.items.contains(some(stack("diamond", 508, 2))), "wrong recovered counts")
 }
 
-fn diamonds(saved: JavaHashMap<String, Tag>, codecs: ItemCodecs) -> (i32, i32) {
-    var held = 0
-    for entry in Inventory.read(saved, codecs).items {
-        held += count_of(entry)
+fn recover_cursor(rig: mut Rig, folder: String, back: String) {
+    rig.tick_n(4)
+    rig.finish_saves()
+    make_dir_all(back.copy())!
+    write("{back}/level.dat", [1u8, 2u8, 3u8])!
+    copy_dir_all("{folder}/rescue", "{back}/crash")!
+    var lines = List<Entry>()
+    match recover("{back}/crash", back.copy(), "world", "test", none, mut lines) {
+        Recovery.Done(a) => assert(a.players == 1, "wrong player count"),
+        Recovery.Refused(why) => panic("journal refused: {why}"),
+        _ => panic("no journal recovery"),
     }
-    if not saved.contains("calcite:pending_returns") { return (held, 0) }
-    let Tag.List(pending) = saved["calcite:pending_returns"] else panic("returns are no list")
-    var waiting = 0
-    for entry in pending {
-        waiting += count_of(codecs.saved_stack(entry))
-    }
-    return (held, waiting)
 }
 
-// Vanilla doesn't save the cursor or an open menu's own slots, so a crash loses them. A save in
-// play keeps them for the next join. One as the player leaves or the server stops doesn't, as
-// those stacks are dropped into the world right after it.
-fn cursor_kept(v: Vanilla, rsa: RsaKey, codecs: ItemCodecs, leaves: bool) {
-    let folder = "build/test_cursor_kept_{leaves}"
+// Save the inventory grid to disk and an open crafting table to the periodic journal.
+fn cursor_kept(v: Vanilla, rsa: RsaKey, codecs: ItemCodecs, journal: bool, leaves: bool) {
+    let folder = "build/test_cursor_kept_{journal}_{leaves}"
     var rig = saving(v, rsa, folder, true)
+    if journal {
+        make_dir_all("{folder}/rescue")!
+        write("{folder}/level.dat", [1u8, 2u8, 3u8])!
+        rig.server.open_journal(JournalSetup { folder: "{folder}/rescue", level: "world", max_bytes: 1 << 30, id: "cursor", started_ms: 1, prefix: "journal" }, 2)
+    }
     var inv = Inventory.empty()
     inv.items[0] = some(stack("diamond", 0, 8))
     seed(folder, inv, EnderChest.empty())
     let c = rig.join("Tester")
     rig.console("gamemode survival Tester")
-    // Half of them on the cursor, then one of those in the crafting grid.
-    for (slot, button) in [(36i16, 1i8), (1i16, 1i8)] {
+    rig.console("summon marker 4 -60 4")
+    if journal {
+        rig.console("setblock 0 -60 2 minecraft:crafting_table")
+        rig.send(c, use_on(BlockPos { x: 0, y: -60, z: 2 }, 1))
+        rig.tick()
+        assert(rig.clients[c].container > 0, "crafting table did not open")
+    }
+    let menu = rig.clients[c].container
+    let hotbar = if journal { 37i16 } else { 36i16 }
+    // Half the stack on the cursor, then one of those in the grid.
+    for slot in [hotbar, 1i16] {
         let state = rig.clients[c].state_id
-        rig.send(c, click_slot(0, state, slot, button, PICKUP))
+        rig.send(c, click_slot(menu, state, slot, 1i8, PICKUP))
         rig.tick()
     }
-    rig.console("save-all flush")
-    rig.tick()
-    let crashed = player(folder)
-    assert(diamonds(crashed, codecs) == (4, 4), "a save in play lost the cursor or the grid")
-
-    // The server that comes back after a crash has only that file. Its inventory can be full.
-    let back = "build/test_cursor_back_{leaves}"
-    var again = saving(v, rsa, back, true)
-    let files = PlayerFiles { folder: "{back}/players/data" }
-    var lines = List<Entry>()
-    files.save(GameProfile.offline("Tester").id, "Tester", Tag.Compound(crashed), mut lines)
+    let back = "{folder}/back"
+    if journal {
+        recover_cursor(mut rig, folder, back)
+    } else {
+        rig.console("save-all flush")
+        rig.tick()
+        copy_dir_all("{folder}/players", "{back}/players")!
+    }
+    let crashed = player(back)
+    var half = Inventory.empty()
+    half.items[0] = some(stack("diamond", 0, 4))
+    assert(Inventory.read(crashed, codecs).items == half.items, "wrong saved inventory")
+    let Tag.List(pending) = crashed.find("calcite:pending_returns") else panic("save lost the cursor and grid")
+    let one = stack("diamond", 0)
+    assert(pending.len() == 2 and pending.contains(one) and pending.contains(stack("diamond", 0, 3)), "wrong grid or cursor")
+    var again = saving(v, rsa, back, false)
     _ = again.join("Tester")
     again.tick_n(41)
     stopped(mut again)
-    assert(diamonds(player(back), codecs) == (8, 0), "the stacks didn't come back once")
+    let restored = player(back)
+    assert(Inventory.read(restored, codecs).items == inv.items and not restored.contains("calcite:pending_returns"), "items did not come back once")
 
-    // Without a crash nothing comes back twice.
+    // On a clean exit the same four items belong to the world.
+    let drops: List<Tag> = [one.copy(), one.copy(), one.copy(), one.copy()]
     if leaves {
         rig.net.close(rig.clients[c].conn)
         rig.clients[c].closed = true
         rig.settle()
         rig.tick()
+        if journal {
+            let left = "{folder}/left"
+            recover_cursor(mut rig, folder, left)
+            let departed = player(left)
+            assert(Inventory.read(departed, codecs).items == half.items and not departed.contains("calcite:pending_returns"), "stale journal returns after disconnect")
+            check_drops(left, drops.copy(), "dimensions/minecraft/overworld")
+        }
     }
-    stopped(mut rig)
-    assert(diamonds(player(folder), codecs) == (4, 0), "stacks dropped as the menus closed were saved too")
+    rig.server.halt()
+    rig.finish_stop()
+    let saved = player(folder)
+    assert(Inventory.read(saved, codecs).items == half.items and not saved.contains("calcite:pending_returns"), "dropped items saved twice")
+    check_drops(folder, drops)
 }
 
 fn copy_raw(slot: i32) -> String {
@@ -348,10 +378,10 @@ fn nested_commands(v: Vanilla, rsa: RsaKey, codecs: ItemCodecs) {
     assert(after.items[3] == inv.items[3] and after.items[4] == inv.items[4], "modifier sources did not reload")
 }
 
-fn saved_entities(folder: String) -> EntityChunk {
+fn saved_entities(folder: String, dimension: str = "dim0") -> EntityChunk {
     let pos = ChunkPos { x: 0, z: 0 }
     var lines = List<Entry>()
-    var regions = RegionStorage.new("{folder}/dim0/entities", false)
+    var regions = RegionStorage.new("{folder}/{dimension}/entities", false)
     let stored = regions.read_stored(pos, mut lines)! else panic("missing entity chunk")
     regions.close()!
     let Tag.Compound(root) = unpack_root(pos, stored, mut lines)!! else panic("missing root")
@@ -1858,8 +1888,8 @@ fn decorated(codecs: ItemCodecs, back: Tag) -> Tag {
 }
 
 // Count individual items, even if nearby drops merged before the save.
-fn check_drops(folder: String, expected: own List<Tag>) {
-    let chunk = saved_entities(folder)
+fn check_drops(folder: String, expected: own List<Tag>, dimension: str = "dim0") {
+    let chunk = saved_entities(folder, dimension)
     var missing = expected
     var marker = false
     for e in chunk.entities {
@@ -2117,7 +2147,9 @@ pub fn run_rolls() {
 
 pub fn run_containers() {
     let env = depth_env()
-    for leaves in [true, false] { cursor_kept(env.v, env.rsa, env.codecs, leaves) }
+    for journal in [false, true] {
+        for leaves in [true, false] { cursor_kept(env.v, env.rsa, env.codecs, journal, leaves) }
+    }
     let loot = loot_tables(env.v)
     fishing(loot, env.rsa, env.codecs)
     forced_loot(loot, env.rsa)

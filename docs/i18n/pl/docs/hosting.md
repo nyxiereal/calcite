@@ -339,7 +339,7 @@ Calcite prowadzi dziennik ratunkowy. Dzięki niemu w razie awarii tracisz ułame
 
 Co ćwierć sekundy, na koniec ticku, serwer zapisuje zmiany w `rescue/<level-name>/` w folderze serwera, obok folderu świata. Jeśli `level-name` jest ścieżką, kończy się znakiem `.` lub spacją albo zawiera znak niedozwolony w nazwach plików w systemie Windows, np. `:`, serwer używa folderu `rescue-paths/<SHA-256 of level-name>/`. W przypadku takiego świata wszystkie dalsze odwołania do `rescue/<level-name>/` oznaczają właśnie ten folder. Poniższe dane są zapisywane według stanu na koniec tego samego ticku.
 
-- Dane graczy, czyli pozycja, ekwipunek, skrzynia Endu, doświadczenie, efekty oraz pojazdy i wierzchowce. Co 30 sekund także postępy i statystyki.
+- Dane graczy, czyli pozycja, ekwipunek, przedmioty na kursorze i w polach wejściowych otwartych menu, skrzynia Endu, doświadczenie, efekty oraz pojazdy i wierzchowce. Co 30 sekund także postępy i statystyki.
 - Plik `level.dat` i zmienione dane zapisu, m.in. wyniki, mapy, dane przechowywane przez polecenia, najazdy, granica świata i czas.
 - Każdy chunk zmieniony podczas gry, w tym postawione lub zniszczone bloki oraz zmiany w skrzyniach i innych bytach blokowych.
 - Byty w pobliżu każdego gracza, byty, które przeniosły się między chunkami, a co 10 sekund wszystkie wczytane byty.

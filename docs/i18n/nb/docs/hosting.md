@@ -339,7 +339,7 @@ Calcite fører en rescue-journal, så et krasj bare koster en brøkdel av et sek
 
 Hvert kvarte sekund, på slutten av en tick, skriver serveren det som er endret, til `rescue/<level-name>/` i servermappen, ved siden av verdenen og ikke inni den. Hvis `level-name` er en sti, slutter på `.` eller mellomrom, eller inneholder et tegn som Windows ikke tillater i navn, for eksempel `:`, er mappen `rescue-paths/<SHA-256 of level-name>/` i stedet. For en slik verden er det den mappen som menes der det står `rescue/<level-name>/` nedenfor. Alt skrives slik akkurat den ene ticken etterlot det:
 
-- spillere: posisjon, inventar, enderkiste, XP, effekter og det de rir på, med advancements og statistikk hvert 30. sekund.
+- spillere: posisjon, inventar, gjenstander på musepekeren og i inndatafeltene i åpne menyer, enderkiste, XP, effekter og det de rir på, med advancements og statistikk hvert 30. sekund.
 - `level.dat` og de lagrede dataene som er endret: poeng, kart, kommandolagring, raid, world border, tiden og resten.
 - hver chunk som er endret under spillingen: blokker som er plassert eller ødelagt, og kister og andre blokkentiteter som er endret.
 - entitetene rundt hver spiller, de som har flyttet fra én chunk til en annen, og alle innlastede entiteter hvert 10. sekund.

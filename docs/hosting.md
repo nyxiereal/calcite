@@ -339,7 +339,7 @@ Calcite keeps a rescue journal, so a crash loses a fraction of a second of play 
 
 Every quarter second, at the end of a tick, the server writes what changed to `rescue/<level-name>/` in the server's folder, beside the world rather than inside it. Where `level-name` is a path, ends in a `.` or a space, or holds a character Windows doesn't allow in a name, such as `:`, the folder is `rescue-paths/<SHA-256 of level-name>/` instead. Read `rescue/<level-name>/` below as that folder for such a world. What's written is all as that one tick left it:
 
-- players: place, inventory, ender chest, XP, effects and what they ride, with their advancements and stats every 30 seconds;
+- players: place, inventory, items on the cursor and in the input slots of open menus, ender chest, XP, effects and what they ride, with their advancements and stats every 30 seconds;
 - `level.dat`, and the saved data that changed: scores, maps, command storage, raids, the border, the time and the rest;
 - every chunk changed in play: blocks placed or broken, chests and other block entities changed;
 - the entities around each player, those that moved from one chunk to another, and every loaded entity every 10 seconds.

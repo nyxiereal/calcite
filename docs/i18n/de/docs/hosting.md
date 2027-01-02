@@ -339,7 +339,7 @@ Calcite führt ein Rettungsjournal. So geht bei einem Absturz nur ein Bruchteil 
 
 Alle Viertelsekunde schreibt der Server am Ende eines Ticks die Änderungen nach `rescue/<level-name>/` im Serverordner neben der Welt. Wenn `level-name` ein Pfad ist, mit einem `.` oder Leerzeichen endet oder ein unter Windows unzulässiges Zeichen wie `:` enthält, verwendet der Server stattdessen `rescue-paths/<SHA-256 of level-name>/`. Bei solchen Welten ist im Folgenden mit `rescue/<level-name>/` dieser Ersatzordner gemeint. Alle Daten entsprechen dem Stand am Ende desselben Ticks:
 
-- Spieler mit Position, Inventar, Endertruhe, Erfahrung, Effekten und Reittier oder Fahrzeug. Fortschritte und Statistiken kommen alle 30 Sekunden dazu.
+- Spieler mit Position, Inventar, Gegenständen am Mauszeiger und in den Eingabefeldern offener Menüs, Endertruhe, Erfahrung, Effekten und Reittier oder Fahrzeug. Fortschritte und Statistiken kommen alle 30 Sekunden dazu.
 - `level.dat` und geänderte gespeicherte Daten wie Punktestände, Karten, Befehlsspeicher, Überfälle, Weltgrenze und Uhrzeit.
 - Alle im Spiel geänderten Chunks mit platzierten oder abgebauten Blöcken sowie geänderten Truhen und anderen Blockentitäten.
 - Entitäten in der Nähe jedes Spielers, Entitäten, die den Chunk gewechselt haben, und alle 10 Sekunden sämtliche geladenen Entitäten.
